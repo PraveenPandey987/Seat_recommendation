@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Flight + Sun Visualizer</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Leaflet -->
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+    <style>
+      html, body, #map { height: 100%; margin: 0; }
+      .plane-icon { font-size: 18px; line-height: 18px; transform: translate(-9px, -9px) rotate(0deg); }
+      .sun-icon   { font-size: 18px; line-height: 18px; transform: translate(-9px, -9px); }
+      .sun-label  {
+        background: rgba(255,255,255,0.85); border-radius: 6px; padding: 2px 6px; border: 1px solid #ddd;
+        font-family: system-ui, sans-serif; font-size: 11px; color: #222; white-space: nowrap;
+      }
+
+      /* keep the map full-height */
+#map { height: 100vh; position: relative; }
+
+/* results panel on top-right, above Leaflet controls */
+.overlay {
+  position: absolute;
+  top: 64px;           /* leave room for your form bar */
+  right: 12px;
+  width: 320px;
+  max-height: 70vh;
+  overflow: auto;
+
+  background: rgba(255,255,255,0.94);
+  backdrop-filter: blur(4px);
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18);
+
+  z-index: 2001;       /* > leaflet control (1000), popup (700), marker (600) */
+  pointer-events: auto;
+  font: 14px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+}
+.overlay h3 { margin: 0 0 6px; font-size: 16px; }
+.overlay .muted { opacity: 0.72; }
+
+    </style>
+    <style>
+  .gsap-plane {
+    pointer-events: none; /* So it never blocks the map */
+  }
+</style>
+
+  </head>
+  <body>
+    <form id="flight-form" style="padding:8px;background:#f8f8f8;border-bottom:1px solid #ccc;display:flex;gap:10px;flex-wrap:wrap;">
+  <label>
+  From:
+  <div style="display:inline-flex;flex-direction:column;gap:4px;min-width:120px">
+    <input id="fromSearch" placeholder="Type to filter…" autocomplete="off" />
+    <select id="from" required></select>
+  </div>
+</label>
+
+<label>
+  To:
+  <div style="display:inline-flex;flex-direction:column;gap:4px;min-width:120px">
+    <input id="toSearch" placeholder="Type to filter…" autocomplete="off" />
+    <select id="to" required></select>
+  </div>
+</label>
+
+  <label>
+    Duration (min):
+    <input type="number" id="duration" value="320" min="1" />
+  </label>
+  <label>
+    Dep UTC:
+    <input type="datetime-local" id="depUTC" value="2025-12-12T00:15" />
+  </label>
+  <!-- <label>
+    Samples:
+    <input type="number" id="samples" value="24" min="2" />
+  </label> -->
+  <button type="submit">Show Route</button>
+</form>
+
+<div id="map"></div>
+<div id="results" class="overlay"></div>
+
+
+
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+    ></script>
+
+    <!-- ADD THIS: tell the browser where to load "suncalc" from -->
+    <script type="importmap">
+    {
+      "imports": {
+        "suncalc": "https://esm.sh/suncalc@1.9.0"
+      }
+    }
+    </script>
+   
+    <script type="module" src="./map.js"></script>
+  </body>
+</html>

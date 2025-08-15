@@ -1,0 +1,13 @@
+{
+  "name": "golden-seats-gc",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Great-circle + SunCalc demo for sunrise/sunset seat-side and golden minutes.",
+  "main": "examples/run.js",
+  "scripts": {
+    "start": "node examples/run.js"
+  },
+  "dependencies": {
+    "suncalc": "^1.9.0"
+  }
+}
