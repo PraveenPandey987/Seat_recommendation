@@ -3,59 +3,96 @@ import { computeGoldenMinutes } from "../src/lib/index.js";
 import { greatCirclePoints, initialBearingDeg } from "../src/utils/greatcircle.js";
 import { sunAzEl } from "../src/utils/sun.js";
 
-// Minimal airport DB for demo. In a real app, move this to a shared module.
-const AIRPORTS = {
-  SFO: { lat: 37.6213, lon: -122.3790 },
-  JFK: { lat: 40.6413, lon: -73.7781 },
-  LHR: { lat: 51.4700, lon: -0.4543 },
-  DXB: { lat: 25.2532, lon: 55.3657 },
-  DEL: { lat: 28.5562, lon: 77.1000 },
-  SIN: { lat: 1.3644, lon: 103.9915 },
-};
+/**
+ * Build per-minute-ish samples for a flight if not provided.
+ * Accepts either:
+ *  - f.samples: [{ t, lat, lon, bearingDeg, dtMin }]
+ *  - or from/to as {lat, lon} or IATA strings (ignored here)
+ * Frontend can pass 'samples' to avoid any airport lookup here.
+ */
+function buildSamplesIfNeeded(f) {
+  if (Array.isArray(f.samples) && f.samples.length) return f.samples;
 
-function buildSamplesForFlight(f) {
-  const start = AIRPORTS[f.from], end = AIRPORTS[f.to];
-  const pts = greatCirclePoints(start, end, f.samplesN);
+  if (!f.from || !f.to || typeof f.from.lat !== "number" || typeof f.to.lat !== "number") {
+    throw new Error("runFlightsExternal: flight is missing 'samples' OR numeric from/to coords.");
+  }
+
+  const pts = greatCirclePoints(f.from, f.to, f.samplesN);
   const dtMin = f.durationMin / f.samplesN;
 
   return pts.map((p, i) => {
     const t = new Date(new Date(f.depUTC).getTime() + i * dtMin * 60000);
-    let bearingDeg;
-    if (i < pts.length - 1) bearingDeg = initialBearingDeg(p, pts[i + 1]);
-    else                    bearingDeg = initialBearingDeg(pts[i - 1], p);
-    return { t, lat: p.lat, lon: p.lon, bearingDeg, dtMin };
+    const bearingDeg = i < pts.length - 1 ? initialBearingDeg(p, pts[i + 1])
+                                          : initialBearingDeg(pts[i - 1], p);
+    return { t, lat: p.lat, lon: p.lon, bearingDeg, dtMin, fraction: p.fraction };
   });
-}
-
-async function analyzeSingleFlight(f) {
-  const samples = buildSamplesForFlight(f);
-  const sunProvider = async (s) => sunAzEl(s);
-
-  const res = await computeGoldenMinutes(samples, sunProvider, {
-    elevMinDeg: -4,
-    elevMaxDeg: 10,
-    minTotalGoldenMin: 5,
-  });
-
-  return {
-    flight: f.code ?? `${f.from}→${f.to}`,
-    ...res,              // includes side, confidence, totalGM, leftGM, rightGM
-    samples,             // expose samples so map.js can reuse if you want
-  };
 }
 
 /**
- * Analyze one or more flights.
- * @param {Array<{
- *   code?: string, from: string, to: string,
- *   depUTC: string, durationMin: number, samplesN: number
- * }>} flights
- * @returns {Promise<Array<object>>} results (one per flight)
+ * Core per-flight runner (pure, no DOM).
  */
-export async function runFlights(flights) {
+async function runOneFlight(f) {
+  const samples = buildSamplesIfNeeded(f);
+  const sunProvider = async (s) => sunAzEl(s);
+
+  const res = await computeGoldenMinutes(samples, sunProvider, {
+    elevMinDeg: -4,    // start around civil twilight-ish
+    elevMaxDeg: 10,    // allow some post-sunrise/ pre-sunset glow
+    minTotalGoldenMin: 5,
+  });
+
+  const side = res.side;
+  const gm = side === "Left" ? res.leftGM : res.rightGM;
+
+  let line;
+  if (side === "No strong recommendation") {
+    line = `=== ${f.code} === No strong recommendation (total golden minutes: ${res.totalGM.toFixed(1)}).`;
+  } else {
+    line = `=== ${f.code} === ${side} side → ~${gm.toFixed(1)} golden minutes (confidence ${(res.confidence * 100).toFixed(0)}%)`;
+  }
+
+  return { flight: f.code, ...res, line };
+}
+
+/**
+ * Public entry: take flights from the frontend and return conclusions.
+ * API: runFlightsExternal([{ code, depUTC, durationMin, samplesN, samples? }])
+ * Returns: { results: [...], lines: [...] }
+ */
+export async function runFlightsExternal(flights) {
   const results = [];
   for (const f of flights) {
-    results.push(await analyzeSingleFlight(f));
+    results.push(await runOneFlight(f));
   }
-  return results;
+  const lines = results.map(r => r.line);
+  return { results, lines };
+}
+
+/* Optional: preserve CLI behavior when run directly (node examples/run.js)
+   To use, supply minimal demo flights including explicit coords or samples.
+*/
+const isDirect =
+  typeof process !== "undefined" &&
+  process.argv &&
+  import.meta.url === `file://${process.argv[1]}`;
+
+if (isDirect) {
+  (async () => {
+    // tiny demo using explicit coords (no airport DB here)
+    const flights = [{
+      code: "SFO→JFK",
+      from: { lat: 37.6213, lon: -122.3790 },
+      to:   { lat: 40.6413, lon:  -73.7781 },
+      depUTC: "2025-10-20T13:00:00Z",
+      durationMin: 330,
+      samplesN: 40
+    }];
+
+    const { lines, results } = await runFlightsExternal(flights);
+    for (const L of lines) console.log(L);
+    console.log("\nRaw JSON:\n", JSON.stringify(results, null, 2));
+  })().catch(err => {
+    console.error(err);
+    process.exitCode = 1;
+  });
 }

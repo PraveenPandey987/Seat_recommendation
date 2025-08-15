@@ -1,7 +1,7 @@
 // public/map.js
 import { greatCirclePoints, initialBearingDeg } from "../src/utils/greatcircle.js";
 import { sunAzEl } from "../src/utils/sun.js";
-import { runFlights } from "../examples/run.js";   // <-- new import
+import { runFlightsExternal as runFlights} from "../examples/run.js";   // <-- new import
 
 // REMOVE the old const AIRPORTS = { ... } block
 
@@ -266,6 +266,7 @@ function populateAirportSelect(selectEl) {
   // 2) Now read the (possibly updated) selections
   const from = fromSel.value;
   const to   = toSel.value;
+  
 
   if (!AIRPORTS[from] || !AIRPORTS[to] || from === to) {
     alert("Pick two different valid airports."); return;
@@ -283,26 +284,33 @@ function populateAirportSelect(selectEl) {
   const samples = buildSamples(flight);
   await renderSamples(map, samples, { sunOffsetKm: 200 });
 
-  const [analysis] = await runFlights([flight]);
+
+  const { results } = await runFlights([{ ...flight, samples }]);
+  const analysis = results[0];
   resultsEl.innerHTML = formatResult(analysis);
 });
 
 
     // Default route on load (only if both exist)
-    const defaultFrom = fromSel.value, defaultTo = toSel.value;
-    if (AIRPORTS[defaultFrom] && AIRPORTS[defaultTo]) {
-      const flight = {
-        code: `${defaultFrom}→${defaultTo}`,
-        from: defaultFrom, to: defaultTo,
-        depUTC: "2025-12-12T00:15:00Z",
-        durationMin: 320,
-        samplesN: 24
-      };
-      const samples = buildSamples(flight);
-      await renderSamples(map, samples, { sunOffsetKm: 200 });
-      const [analysis] = await runFlights([flight]);
-      resultsEl.innerHTML = formatResult(analysis);
-    }
+   // Default route on load (only if both exist)
+const defaultFrom = fromSel.value, defaultTo = toSel.value;
+if (AIRPORTS[defaultFrom] && AIRPORTS[defaultTo]) {
+  const flight = {
+    code: `${defaultFrom}→${defaultTo}`,
+    from: defaultFrom, to: defaultTo,
+    depUTC: "2025-12-12T00:15:00Z",
+    durationMin: 320,
+    samplesN: 24
+  };
+
+  const samples = buildSamples(flight);
+  await renderSamples(map, samples, { sunOffsetKm: 200 });
+
+  // use the same path as submit: pass samples, read results, format HTML
+  const { results } = await runFlights([{ ...flight, samples }]);
+  resultsEl.innerHTML = formatResult(results[0]);   // ← key change (was textContent + lines)
+}
+
   } catch (err) {
     console.error(err);
     alert("Failed to load airports list. Check public/airports.json and server logs.");
