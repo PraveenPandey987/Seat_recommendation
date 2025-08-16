@@ -2,17 +2,13 @@
 Great-circle + SunCalc demo that computes **which side** of the aircraft has better sunrise/sunset views and **how many golden minutes** you get.
 
 ## How to run
-```bash
-npm install
-npm start
-```
-It will run a few hardcoded flights (SFO→JFK, LHR→DXB, DEL→SIN) and print a summary.
+run map.html 
 
 ## What this does
 1. Builds a **great-circle** between the origin/destination (no external API).
-2. Samples the path uniformly in **time**.
+2. Samples the path uniformly in **distance**.
 3. Uses **SunCalc** to get azimuth/elevation at each sample.
-4. Feeds those into the math library to get **Left/Right**, **golden minutes**, and **confidence**.
+4. Feeds those into the math library to get **Left/Right**, **golden Km**, and **confidence**.
 
 ## Where to plug your real data
 - Replace the `flights` array in `examples/run.js` with your API outputs.
