@@ -54,3 +54,109 @@ export function initialBearingDeg(a, b) {
   return normalize360(rad2deg(brng));
 }
 
+// === distance-based great-circle helpers ===
+// keep R consistent with the rest of your codebase
+const R_EARTH_KM = 6371;
+
+const toRad = d => d * Math.PI / 180;
+const toDeg = r => r * 180 / Math.PI;
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+
+function wrapLon180(lonDeg) {
+  // normalize to [-180, 180)
+  let L = ((lonDeg + 180) % 360 + 360) % 360 - 180;
+  if (L === 180) L = -180;
+  return L;
+}
+
+// Haversine great-circle distance (km)
+export function distanceKm(a, b) {
+  const φ1 = toRad(a.lat), φ2 = toRad(b.lat);
+  const dφ = toRad(b.lat - a.lat);
+  const dλ = toRad(b.lon - a.lon);
+
+  const s1 = Math.sin(dφ / 2);
+  const s2 = Math.sin(dλ / 2);
+  const h = s1 * s1 + Math.cos(φ1) * Math.cos(φ2) * s2 * s2;
+  const σ = 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+  return R_EARTH_KM * σ;
+}
+
+// Convenience alias
+export function gcTotalDistanceKm(start, end) {
+  return distanceKm(start, end);
+}
+
+// lat/lon <-> 3D unit vector
+function latLonToVec3d({ lat, lon }) {
+  const φ = toRad(lat), λ = toRad(lon);
+  const cφ = Math.cos(φ);
+  return { x: cφ * Math.cos(λ), y: cφ * Math.sin(λ), z: Math.sin(φ) };
+}
+function vecToLatLon3d({ x, y, z }) {
+  const hyp = Math.hypot(x, y);
+  const φ = Math.atan2(z, hyp);
+  const λ = Math.atan2(y, x);
+  return { lat: toDeg(φ), lon: wrapLon180(toDeg(λ)) };
+}
+
+/**
+ * Point at fraction f along the great-circle from start (f=0) to end (f=1).
+ * Uses spherical linear interpolation (slerp); falls back safely if nearly collinear/antipodal.
+ */
+export function gcPointAtFraction(start, end, f) {
+  if (f <= 0) return { lat: start.lat, lon: start.lon, fraction: 0 };
+  if (f >= 1) return { lat: end.lat, lon: end.lon, fraction: 1 };
+
+  const A = latLonToVec3d(start);
+  const B = latLonToVec3d(end);
+  let dot = A.x * B.x + A.y * B.y + A.z * B.z;
+  dot = clamp(dot, -1, 1);
+
+  const σ = Math.acos(dot);
+  const sinσ = Math.sin(σ);
+
+  // extremely close or antipodal -> linear fallback in lat/lon space
+  if (sinσ < 1e-12) {
+    return {
+      lat: start.lat + f * (end.lat - start.lat),
+      lon: start.lon + f * (end.lon - start.lon),
+      fraction: f
+    };
+  }
+
+  const a = Math.sin((1 - f) * σ) / sinσ;
+  const b = Math.sin(f * σ) / sinσ;
+
+  const x = a * A.x + b * B.x;
+  const y = a * A.y + b * B.y;
+  const z = a * A.z + b * B.z;
+
+  return { ...vecToLatLon3d({ x, y, z }), fraction: f };
+}
+
+/**
+ * Great-circle polyline sampled every `stepKm` (~5 km) including endpoints.
+ * Returns: [{ lat, lon, fraction }, ...]   with fraction in [0,1].
+ */
+export function greatCirclePointsByStepKm(start, end, stepKm = 5) {
+  if (!Number.isFinite(stepKm) || stepKm <= 0) {
+    throw new Error("greatCirclePointsByStepKm: stepKm must be > 0");
+  }
+
+  const D = gcTotalDistanceKm(start, end);
+  if (D === 0) return [{ lat: start.lat, lon: start.lon, fraction: 0 }];
+
+  // number of segments so that each is <= stepKm
+  const segments = Math.max(1, Math.ceil(D / stepKm));
+  const pts = [];
+
+  for (let i = 0; i <= segments; i++) {
+    const f = i / segments;
+    pts.push(gcPointAtFraction(start, end, f));
+  }
+
+  // ensure exact end (avoid rounding drift)
+  pts[pts.length - 1] = { lat: end.lat, lon: end.lon, fraction: 1 };
+  return pts;
+}

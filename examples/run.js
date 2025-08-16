@@ -1,5 +1,5 @@
 // examples/run.js
-import { computeGoldenMinutes } from "../src/lib/index.js";
+import { computeGoldenDistance } from "../src/lib/index.js";
 import { greatCirclePoints, initialBearingDeg } from "../src/utils/greatcircle.js";
 import { sunAzEl } from "../src/utils/sun.js";
 
@@ -28,6 +28,7 @@ function buildSamplesIfNeeded(f) {
   });
 }
 
+
 /**
  * Core per-flight runner (pure, no DOM).
  */
@@ -35,23 +36,23 @@ async function runOneFlight(f) {
   const samples = buildSamplesIfNeeded(f);
   const sunProvider = async (s) => sunAzEl(s);
 
-  const res = await computeGoldenMinutes(samples, sunProvider, {
+  const res = await computeGoldenDistance(samples, sunProvider, {
     elevMinDeg: -4,    // start around civil twilight-ish
     elevMaxDeg: 10,    // allow some post-sunrise/ pre-sunset glow
-    minTotalGoldenMin: 5,
+    minTotalGoldenKm: 5,
   });
 
-  const side = res.side;
-  const gm = side === "Left" ? res.leftGM : res.rightGM;
+const side = res.side;
+const gd = side === "Left" ? res.leftKM : res.rightKM;
 
-  let line;
-  if (side === "No strong recommendation") {
-    line = `=== ${f.code} === No strong recommendation (total golden minutes: ${res.totalGM.toFixed(1)}).`;
-  } else {
-    line = `=== ${f.code} === ${side} side → ~${gm.toFixed(1)} golden minutes (confidence ${(res.confidence * 100).toFixed(0)}%)`;
-  }
+let line;
+if (side === "No strong recommendation") {
+  line = `=== ${f.code} === No strong recommendation (total golden km: ${res.totalKM.toFixed(1)}).`;
+} else {
+  line = `=== ${f.code} === ${side} side → ~${gd.toFixed(1)} golden km (confidence ${(res.confidence * 100).toFixed(0)}%)`;
+}
 
-  return { flight: f.code, ...res, line };
+return { flight: f.code, ...res, line };
 }
 
 /**
@@ -60,6 +61,8 @@ async function runOneFlight(f) {
  * Returns: { results: [...], lines: [...] }
  */
 export async function runFlightsExternal(flights) {
+
+  console.log(flights);
   const results = [];
   for (const f of flights) {
     results.push(await runOneFlight(f));

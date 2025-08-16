@@ -50,6 +50,22 @@
   .gsap-plane {
     pointer-events: none; /* So it never blocks the map */
   }
+  .endpoint .ep-chip {
+  padding: 2px 8px;
+  font-weight: 700;
+  background: #fff;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.15);
+  border: 2px solid #ccc;
+}
+.ep-start .ep-chip { border-color: #22c55e; } /* green */
+.ep-end   .ep-chip { border-color: #ef4444; } /* red   */
+
+.arrowhead > div {
+  font-size: 18px;
+  text-shadow: 0 1px 2px rgba(0,0,0,.3);
+}
+
 </style>
 
   </head>
@@ -71,10 +87,10 @@
   </div>
 </label>
 
-  <label>
+  <!-- <label>
     Duration (min):
     <input type="number" id="duration" value="320" min="1" />
-  </label>
+  </label> -->
   <label>
     Dep UTC:
     <input type="datetime-local" id="depUTC" value="2025-12-12T00:15" />

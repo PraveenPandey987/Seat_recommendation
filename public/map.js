@@ -1,5 +1,5 @@
 // public/map.js
-import { greatCirclePoints, initialBearingDeg } from "../src/utils/greatcircle.js";
+import { greatCirclePoints, initialBearingDeg, greatCirclePointsByStepKm } from "../src/utils/greatcircle.js";
 import { sunAzEl } from "../src/utils/sun.js";
 import { runFlightsExternal as runFlights} from "../examples/run.js";   // <-- new import
 
@@ -140,6 +140,30 @@ function buildSamples(f) {
 }
 
 
+
+
+const STEP_KM = 5; // distance granularity
+
+function buildSamplesByDistance(f) {
+  const start = AIRPORTS[f.from], end = AIRPORTS[f.to];
+  if (!start || !end) throw new Error(`Unknown IATA code(s): ${f.from}, ${f.to}`);
+
+  // 1) points every 5 km along the GC
+  const pts = greatCirclePointsByStepKm(start, end, STEP_KM); // includes start and end
+  const segments = Math.max(1, pts.length - 1);
+
+  // 2) constant-speed time model
+  const dtMin = f.durationMin / pts.length; // keep same semantics as before (N samples -> sum dtMin = duration)
+  const t0 = new Date(f.depUTC).getTime();
+
+  return pts.map((p, i) => {
+    const t = new Date(t0 + i * dtMin * 60000);
+    const bearingDeg = i < pts.length - 1 ? initialBearingDeg(p, pts[i+1])
+                                          : initialBearingDeg(pts[i-1], p);
+    return { t, lat: p.lat, lon: p.lon, bearingDeg, dtMin, fraction: p.fraction };
+  });
+}
+
 function offsetPoint(latDeg, lonDeg, bearingDeg, distanceKm) {
   const R = 6371;
   const d = distanceKm / R;
@@ -167,27 +191,93 @@ function initMap(id = "map") {
 }
 
 const planeIcon = L.divIcon({ className: "plane-icon", html: "✈️" });
-function sunIconWithLabel() { return L.divIcon({ className: "sun-icon", html: "☀️" }); }
+function sunIconWithLabel(elDeg) {
+  // one marker that includes both icon + degrees, so it counts as a single marker
+  return L.divIcon({
+    className: "sun-icon",
+    html: `☀️<span class="sun-deg">${elDeg.toFixed(1)}°</span>`
+  });
+  
+}
 
-async function renderSamples(map, samples, { sunOffsetKm = 200 } = {}) {
+function endpointIcon(text, kind) {
+  // kind: "start" | "end"
+  const cls = kind === "start" ? "ep-start" : "ep-end";
+  return L.divIcon({
+    className: `endpoint ${cls}`,
+    html: `<div class="ep-chip">${text}</div>`,
+  });
+}
+
+function arrowIcon(angleDeg) {
+  // a rotated arrow glyph; rotate in CSS inline
+  return L.divIcon({
+    className: "arrowhead",
+    html: `<div style="transform: rotate(${angleDeg}deg);">➤</div>`,
+  });
+}
+
+
+function pickIndices(n, k) {
+  if (n <= 0) return [];
+  if (k >= n) return Array.from({ length: n }, (_, i) => i);
+  if (k === 1) return [0];
+  const res = [];
+  for (let i = 0; i < k; i++) {
+    res.push(Math.round((i * (n - 1)) / (k - 1)));
+  }
+  // de-dupe in case of tiny n / rounding
+  return Array.from(new Set(res));
+}
+async function renderSamples(
+  map,
+  samples,
+  {
+    fromCode = "FROM",
+    toCode   = "TO",
+    sunOffsetKm = 200,
+    maxPlaneMarkers = 15,
+    arrowCount = 8,             // how many arrowheads to sprinkle
+  } = {}
+) {
+  // full geometry
   const latlngs = samples.map(s => [s.lat, s.lon]);
   const route = L.polyline(latlngs, { weight: 3, opacity: 0.6 }).addTo(map);
   map.fitBounds(route.getBounds().pad(0.2));
 
-  for (const s of samples) {
+  // --- Endpoint badges ---
+  const first = samples[0], last = samples[samples.length - 1];
+  L.marker([first.lat, first.lon], { icon: endpointIcon(fromCode, "start") })
+    .addTo(map)
+    .bindTooltip(`From ${fromCode}`, { permanent: false });
+
+  L.marker([last.lat, last.lon], { icon: endpointIcon(toCode, "end") })
+    .addTo(map)
+    .bindTooltip(`To ${toCode}`, { permanent: false });
+
+ 
+  const planeCount = Math.min(maxPlaneMarkers, samples.length);
+  const idxs = pickIndices(samples.length, planeCount);
+
+  for (const i of idxs) {
+    const s = samples[i];
+
+    // plane
     L.marker([s.lat, s.lon], { icon: planeIcon })
       .addTo(map)
-      .bindTooltip(`${s.t.toISOString()}`, { permanent: false });
+      .bindTooltip(`${s.t?.toISOString?.() ?? ""}`, { permanent: false });
 
+    // sun + ray
     const { azDeg, elDeg } = sunAzEl(s);
     const sunPt = offsetPoint(s.lat, s.lon, azDeg, sunOffsetKm);
-
-    L.marker([sunPt.lat, sunPt.lon], { icon: sunIconWithLabel(elDeg) }).addTo(map);
-    const label = L.divIcon({ className: "sun-label", html: `${elDeg.toFixed(1)}°` });
-    L.marker([sunPt.lat, sunPt.lon], { icon: label, interactive: false }).addTo(map);
+    L.marker([sunPt.lat, sunPt.lon], {
+      icon: L.divIcon({ className: "sun-icon", html: `☀️<span class="sun-deg">${elDeg.toFixed(1)}°</span>` })
+    }).addTo(map);
 
     L.polyline([[s.lat, s.lon], [sunPt.lat, sunPt.lon]], {
-      weight: 1.5, opacity: 0.7, dashArray: "4,4"
+      weight: 1.5,
+      opacity: 0.7,
+      dashArray: "4,4",
     }).addTo(map);
   }
 }
@@ -201,15 +291,15 @@ function formatResult(r) {
     return `
       <h3>${r.flight}</h3>
       <div class="muted">No strong recommendation.</div>
-      <div>Total golden minutes: ${r.totalGM.toFixed(1)}</div>
+      <div>Total golden km: ${r.totalKM.toFixed(1)}</div>
     `;
   }
-  const gm = r.side === "Left" ? r.leftGM : r.rightGM;
+  const gd = r.side === "Left" ? r.leftKM : r.rightKM;
   return `
     <h3>${r.flight}</h3>
-    <div><strong>${r.side} side</strong> — ~${gm.toFixed(1)} golden minutes</div>
+    <div><strong>${r.side} side</strong> — ~${gd.toFixed(1)} golden km</div>
     <div class="muted">Confidence: ${(r.confidence * 100).toFixed(0)}%</div>
-    <div class="muted">Total: ${r.totalGM.toFixed(1)} min (L ${r.leftGM.toFixed(1)}, R ${r.rightGM.toFixed(1)})</div>
+    <div class="muted">Total: ${r.totalKM.toFixed(1)} km (L ${r.leftKM.toFixed(1)}, R ${r.rightKM.toFixed(1)})</div>
   `;
 }
 
@@ -272,7 +362,7 @@ function populateAirportSelect(selectEl) {
     alert("Pick two different valid airports."); return;
   }
 
-  const durationMin = Math.max(1, parseInt(document.getElementById("duration").value, 10) || 320);
+  const durationMin = 320;
   const depLocal = document.getElementById("depUTC").value;
   const depUTC = new Date(depLocal ? depLocal : "2025-12-12T00:15").toISOString();
   const samplesN = Math.max(2, Math.round(durationMin / 40));
@@ -281,10 +371,15 @@ function populateAirportSelect(selectEl) {
 
   // 3) Draw fresh route + recompute result
   clearNonTileLayers(map);
-  const samples = buildSamples(flight);
-  await renderSamples(map, samples, { sunOffsetKm: 200 });
+  const samples = buildSamplesByDistance(flight);
+  await renderSamples(map, samples, {   fromCode: flight.from,
+  toCode: flight.to,
+  sunOffsetKm: 200,
+  maxPlaneMarkers: 15,
+  });
 
-
+//    console.log("Running flight:", flight);
+//    console.log("Samples:", samples);
   const { results } = await runFlights([{ ...flight, samples }]);
   const analysis = results[0];
   resultsEl.innerHTML = formatResult(analysis);
@@ -303,8 +398,12 @@ if (AIRPORTS[defaultFrom] && AIRPORTS[defaultTo]) {
     samplesN: 24
   };
 
-  const samples = buildSamples(flight);
-  await renderSamples(map, samples, { sunOffsetKm: 200 });
+  const samples = buildSamplesByDistance(flight);
+  await renderSamples(map, samples, {   fromCode: flight.from,
+  toCode: flight.to,
+  sunOffsetKm: 200,
+  maxPlaneMarkers: 15,
+  });
 
   // use the same path as submit: pass samples, read results, format HTML
   const { results } = await runFlights([{ ...flight, samples }]);
